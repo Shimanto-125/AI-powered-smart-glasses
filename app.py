@@ -7,7 +7,7 @@ from PIL import Image
 from ultralytics import YOLO
 
 from config import BASE_MODEL, BEST_WEIGHTS, CONFIDENCE
-from src.ocr import detect_and_draw_text, get_available_languages, read_text
+from src.ocr import detect_and_draw_text, detect_text_presence, get_available_languages, read_text
 from src.speech import is_speaking, make_audio, speak
 from src.vision import analyze
 from src.weather import current_weather
@@ -237,7 +237,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
     )
 
     if stream_method.startswith("⚡ Instant Live Camera"):
-        st.info("💡 **ইনস্ট্যান্ট লাইভ ক্যামেরা:** এটি সরাসরি ব্রাউজারের মাধ্যমে কন্টিনিউয়াস ফ্রেম লাইভ প্রসেস করে। কোনো STUN/TURN বা ফায়ারওয়াল ব্লকিং সমস্যা নেই। ব্রাউজার ক্যামেরা অন করতে নিচে ক্যামেরার পারমিশন দিন।")
+        st.info("💡 **ইনস্ট্যান্ট লাইভ ক্যামেরা:** সরাসরি ব্রাউজার ক্যামেরা দিয়ে লাইভ ডিটেকশন ও স্থির টেক্সট রিডিং। কোনো লেখা সামনে এলে সিস্টেম স্বয়ংক্রিয়ভাবে ফ্রেমটি ক্যাপচার করে স্থিরভাবে সম্পূর্ণ বাক্য পড়ে শোনাবে।")
 
         c_conf1, c_conf2, c_conf3, c_conf4, c_conf5 = st.columns([1, 1, 1, 1, 1])
         with c_conf1:
@@ -247,90 +247,142 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
         with c_conf3:
             inst_ocr_lang = st.selectbox("OCR Language / লেখার ভাষা", ["eng", "ben", "ben+eng"], index=0, key="inst_ocr_lang_select")
         with c_conf4:
-            enable_inst_ocr = st.checkbox("📖 Live Text OCR", value=True, key="inst_enable_ocr")
+            auto_capture_text = st.checkbox("📸 Auto-Capture Text (লেখা দেখলে অটো-ক্যাপচার)", value=True, key="inst_auto_capture")
         with c_conf5:
-            auto_voice_inst = st.checkbox("🔊 Auto Voice (স্বয়ংক্রিয় ভয়েস)", value=True, key="inst_auto_voice")
+            auto_voice_inst = st.checkbox("🔊 Auto Voice (অবজেক্ট ভয়েস)", value=True, key="inst_auto_voice")
 
-        if HAS_LIVE_CAM:
-            live_image = camera_input_live(debounce=600, key="instant_live_camera_widget")
+        # Static Freeze View: When a text frame is captured, display it statically and read it
+        if st.session_state.get("is_text_frozen", False) and st.session_state.get("frozen_frame") is not None:
+            frozen_img = st.session_state["frozen_frame"]
+            frozen_txt = st.session_state.get("frozen_text", "")
 
-            if live_image is not None:
-                pil_img = Image.open(live_image).convert("RGB")
-                frame = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+            st.success("📸 **স্থির ফ্রেম ক্যাপচার করা হয়েছে — লেখা নিখুঁতভাবে পড়া হচ্ছে:**")
+            st.image(cv2.cvtColor(frozen_img, cv2.COLOR_BGR2RGB), channels="RGB", use_container_width=True)
 
-                out, dets, msgs = analyze(frame, model, conf=conf_inst, focal_px=focal_inst or 650.0)
-
-                latest_text = ""
-                if enable_inst_ocr:
-                    try:
-                        _, _, found_text = detect_and_draw_text(
-                            frame,
-                            lang=inst_ocr_lang,
-                            gemini_api_key=gemini_api_key,
-                            use_cloud_ocr=use_cloud_ocr,
-                        )
-                        if found_text:
-                            latest_text = found_text
-                    except Exception:
-                        pass
-
-                if latest_text:
-                    cv2.rectangle(out, (10, out.shape[0] - 40), (out.shape[1] - 10, out.shape[0] - 10), (30, 30, 30), -1)
-                    cv2.putText(
-                        out,
-                        f"TEXT: {latest_text[:45]}",
-                        (15, out.shape[0] - 18),
-                        cv2.FONT_HERSHEY_SIMPLEX,
-                        0.6,
-                        (0, 220, 255),
-                        2,
-                    )
-
-                st.image(cv2.cvtColor(out, cv2.COLOR_BGR2RGB), channels="RGB", use_container_width=True)
-
-                c_stat1, c_stat2 = st.columns(2)
-                with c_stat1:
-                    if msgs:
-                        st.success(f"🔍 **শনাক্ত বস্তু:** {' | '.join(msgs)}")
-                    else:
-                        st.caption("কোনো পরিচিত বস্তু সামনে নেই। (কনফিডেন্স কমিয়ে দেখতে পারেন)")
-                with c_stat2:
-                    if latest_text:
-                        st.info(f"📖 **পঠিত লেখা:** `{latest_text}`")
-                    else:
-                        st.caption("কোনো লেখা শনাক্ত হয়নি।")
-
-                spoken = ""
-                if msgs:
-                    spoken += ". ".join(msgs[:3])
-                if latest_text:
-                    spoken += f". লেখা দেখা যাচ্ছে: {latest_text}"
-
-                # Automatic Browser Voice Output without needing to press buttons
-                now = time.time()
-                last_time = st.session_state.get("last_inst_speech_time", 0.0)
-                last_phrase = st.session_state.get("last_inst_speech_phrase", "")
-
-                is_new_content = (spoken != last_phrase and bool(spoken))
-                interval_passed = (now - last_time >= 4.0)
-
-                if auto_voice_inst and spoken and (is_new_content or interval_passed):
-                    st.session_state["last_inst_speech_time"] = now
-                    st.session_state["last_inst_speech_phrase"] = spoken
-                    aud = make_audio(spoken, lang="bn")
+            if frozen_txt:
+                st.markdown(f"### 📖 **পঠিত সম্পূর্ণ লেখা:**\n> {frozen_txt}")
+                # Play audio once automatically on capture
+                if not st.session_state.get("frozen_audio_played", False):
+                    is_bn = any("\u0980" <= c <= "\u09ff" for c in frozen_txt)
+                    audio_phrase = f"পঠিত লেখা: {frozen_txt}" if is_bn else f"Text: {frozen_txt}"
+                    aud = make_audio(audio_phrase, lang="bn" if is_bn else "en")
                     if aud:
                         st.audio(aud, format="audio/mp3", autoplay=True)
-                    st.toast(f"🔊 {spoken}", icon="🗣️")
+                    st.session_state["frozen_audio_played"] = True
+            else:
+                st.warning("ক্যাপচার করা ছবিতে স্পষ্ট কোনো লেখা পাওয়া যায়নি। লেখাটি ক্যামেরার সোজা ও আলোতে ধরে আবার চেষ্টা করুন।")
 
-                if spoken:
-                    c_btn1, c_btn2 = st.columns([1, 2])
-                    with c_btn1:
-                        if st.button("🔊 Replay Voice / পুনরায় শুনুন", key="btn_inst_voice"):
-                            aud = make_audio(spoken, lang="bn")
-                            if aud:
-                                st.audio(aud, format="audio/mp3", autoplay=True)
+            c_act1, c_act2, c_act3 = st.columns([1, 1, 1])
+            with c_act1:
+                if st.button("▶️ Resume Live Camera (ক্যামেরা আবার চালু করুন)", key="btn_resume_live", type="primary"):
+                    st.session_state["is_text_frozen"] = False
+                    st.session_state["frozen_frame"] = None
+                    st.session_state["frozen_text"] = ""
+                    st.session_state["frozen_audio_played"] = False
+                    st.session_state["last_capture_time"] = time.time()
+                    st.rerun()
+            with c_act2:
+                if frozen_txt and st.button("🔊 Replay Voice / পুনরায় শুনুন", key="btn_replay_frozen"):
+                    is_bn = any("\u0980" <= c <= "\u09ff" for c in frozen_txt)
+                    audio_phrase = f"পঠিত লেখা: {frozen_txt}" if is_bn else f"Text: {frozen_txt}"
+                    aud = make_audio(audio_phrase, lang="bn" if is_bn else "en")
+                    if aud:
+                        st.audio(aud, format="audio/mp3", autoplay=True)
+            with c_act3:
+                if st.button("🔄 Retake / পুনরায় ক্যাপচার করুন", key="btn_retake_frozen"):
+                    st.session_state["is_text_frozen"] = False
+                    st.session_state["frozen_frame"] = None
+                    st.session_state["frozen_text"] = ""
+                    st.session_state["frozen_audio_played"] = False
+                    st.session_state["force_capture_next"] = True
+                    st.rerun()
+
         else:
-            st.error("streamlit-camera-input-live প্যাকেজটি পাওয়া যায়নি।")
+            # Active Live Camera Stream
+            c_top1, c_top2 = st.columns([2, 1])
+            with c_top1:
+                st.caption("🎥 লাইভ ক্যামেরা চলছে... কোনো লেখার সামনে ধরলে অটোমেটিক ক্যাপচার হবে, অথবা ম্যানুয়ালি বাটনে চাপুন:")
+            with c_top2:
+                if st.button("📸 Capture & Read Text Now (ক্যাপচার করে পড়ুন)", key="btn_manual_cap_inst", type="primary"):
+                    st.session_state["force_capture_next"] = True
+
+            if HAS_LIVE_CAM:
+                live_image = camera_input_live(debounce=600, key="instant_live_camera_widget")
+
+                if live_image is not None:
+                    pil_img = Image.open(live_image).convert("RGB")
+                    frame = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
+
+                    now = time.time()
+                    last_cap_time = st.session_state.get("last_capture_time", 0.0)
+                    force_now = st.session_state.get("force_capture_next", False)
+                    cooldown_passed = (now - last_cap_time >= 5.0)
+
+                    # Check for text trigger to freeze & read statically
+                    trigger_capture = False
+                    if force_now:
+                        trigger_capture = True
+                        st.session_state["force_capture_next"] = False
+                    elif auto_capture_text and cooldown_passed:
+                        has_txt, _ = detect_text_presence(frame, lang=inst_ocr_lang)
+                        if has_txt:
+                            trigger_capture = True
+
+                    if trigger_capture:
+                        with st.spinner("📸 লেখা শনাক্ত হয়েছে! স্থির ফ্রেম ক্যাপচার করে সম্পূর্ণ বাক্য পড়া হচ্ছে..."):
+                            annotated_cap, words_cap, full_static_text = detect_and_draw_text(
+                                frame,
+                                lang=inst_ocr_lang,
+                                gemini_api_key=gemini_api_key,
+                                use_cloud_ocr=use_cloud_ocr,
+                            )
+                            st.session_state["is_text_frozen"] = True
+                            st.session_state["frozen_frame"] = annotated_cap
+                            st.session_state["frozen_text"] = full_static_text
+                            st.session_state["frozen_audio_played"] = False
+                            st.session_state["last_capture_time"] = time.time()
+                            st.rerun()
+
+                    # Normal Live Object Detection & Distance Estimation
+                    out, dets, msgs = analyze(frame, model, conf=conf_inst, focal_px=focal_inst or 650.0)
+
+                    st.image(cv2.cvtColor(out, cv2.COLOR_BGR2RGB), channels="RGB", use_container_width=True)
+
+                    c_stat1, c_stat2 = st.columns(2)
+                    with c_stat1:
+                        if msgs:
+                            st.success(f"🔍 **শনাক্ত বস্তু:** {' | '.join(msgs)}")
+                        else:
+                            st.caption("কোনো পরিচিত বস্তু সামনে নেই। (কনফিডেন্স কমিয়ে দেখতে পারেন)")
+                    with c_stat2:
+                        st.info("💡 ক্যামেরার সামনে বই, কাগজ বা সাইনবোর্ড ধরলে স্বয়ংক্রিয়ভাবে ফ্রেম ফ্রিজ হয়ে লেখাটি স্থিরভাবে পড়বে।")
+
+                    # Live Voice feedback for objects only (pure and clean, no jumbled text)
+                    spoken_objs = ". ".join(msgs[:3]) if msgs else ""
+                    now_v = time.time()
+                    last_v_time = st.session_state.get("last_inst_speech_time", 0.0)
+                    last_v_phrase = st.session_state.get("last_inst_speech_phrase", "")
+
+                    is_new_v = (spoken_objs != last_v_phrase and bool(spoken_objs))
+                    interval_passed = (now_v - last_v_time >= 4.0)
+
+                    if auto_voice_inst and spoken_objs and (is_new_v or interval_passed):
+                        st.session_state["last_inst_speech_time"] = now_v
+                        st.session_state["last_inst_speech_phrase"] = spoken_objs
+                        aud = make_audio(spoken_objs, lang="bn")
+                        if aud:
+                            st.audio(aud, format="audio/mp3", autoplay=True)
+                        st.toast(f"🔊 {spoken_objs}", icon="🗣️")
+
+                    if spoken_objs:
+                        c_btn1, c_btn2 = st.columns([1, 2])
+                        with c_btn1:
+                            if st.button("🔊 Replay Voice / পুনরায় শুনুন", key="btn_inst_voice"):
+                                aud = make_audio(spoken_objs, lang="bn")
+                                if aud:
+                                    st.audio(aud, format="audio/mp3", autoplay=True)
+            else:
+                st.error("streamlit-camera-input-live প্যাকেজটি পাওয়া যায়নি।")
 
     elif stream_method.startswith("🌐 WebRTC Video Streamer"):
         st.info("💡 **WebRTC লাইভ ক্যামেরা:** নিচে **'START'** বাটনে ক্লিক করে ব্রাউজার ক্যামেরা পারমিশন ('Allow') দিন। ড্রপডাউন থেকে আপনার ল্যাপটপের ক্যামেরা বা এক্সটার্নাল ইউএসবি ক্যামেরা বেছে নিতে পারবেন।")
@@ -450,7 +502,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
         with c_tog2:
             enable_voice = st.checkbox("🔊 Object Voice (অবজেক্ট বলুন)", value=True, key="live_enable_voice")
         with c_tog3:
-            enable_live_ocr = st.checkbox("📖 Live Text (লেখা পড়ুন)", value=True, key="live_enable_ocr")
+            enable_live_ocr = st.checkbox("📸 Auto-Capture Text (লেখা দেখলে স্থির পাঠ)", value=True, key="live_enable_ocr")
         with c_tog4:
             speak_ocr_voice = st.checkbox("🗣️ Read Text Aloud (ভয়েসে শোনান)", value=True, key="live_speak_ocr")
 
@@ -490,26 +542,31 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                     # Run YOLO Object Detection on raw frame
                     out, dets, msgs = analyze(frame, model, conf=conf_live, focal_px=focal or 650.0)
 
-                    # Run Live OCR periodically if enabled (runs on clean frame every 2.0s)
-                    if enable_live_ocr and (current_time - last_ocr_time >= 2.0):
-                        _, ocr_words, found_text = detect_and_draw_text(
-                            frame,
-                            lang=live_ocr_lang,
-                            gemini_api_key=gemini_api_key,
-                            use_cloud_ocr=use_cloud_ocr,
-                        )
-                        if found_text:
-                            latest_ocr_text = found_text
-                            # If Read Text Aloud is enabled and this text is newly detected or interval passed
-                            if speak_ocr_voice and (found_text != last_spoken_ocr_text or (current_time - last_speech_time >= speech_interval)):
-                                if not is_speaking():
-                                    is_bn = any("\u0980" <= c <= "\u09ff" for c in found_text)
-                                    speech_phrase = f"লেখা দেখা যাচ্ছে: {found_text}" if is_bn else f"Text: {found_text}"
-                                    speak(speech_phrase, lang="bn" if is_bn else "en", async_mode=True)
-                                    last_spoken_ocr_text = found_text
-                                    last_speech_time = current_time
-                                    audio_status.success(f"🗣️ লেখা পড়ে শোনানো হচ্ছে: **{found_text}**")
-                        last_ocr_time = current_time
+                    # Static Auto-Capture OCR: If text is detected, capture frame and read statically
+                    if enable_live_ocr and (current_time - last_ocr_time >= 4.0):
+                        has_txt, _ = detect_text_presence(frame, lang=live_ocr_lang)
+                        if has_txt:
+                            cap_frame = frame.copy()
+                            annotated_cap, ocr_words, found_text = detect_and_draw_text(
+                                cap_frame,
+                                lang=live_ocr_lang,
+                                gemini_api_key=gemini_api_key,
+                                use_cloud_ocr=use_cloud_ocr,
+                            )
+                            if found_text:
+                                latest_ocr_text = found_text
+                                out = annotated_cap
+                                ocr_box.markdown(f"### 📖 **পঠিত সম্পূর্ণ লেখা (স্থির ক্যাপচার):**\n> {found_text}")
+                                if speak_ocr_voice and (found_text != last_spoken_ocr_text or (current_time - last_speech_time >= speech_interval)):
+                                    if not is_speaking():
+                                        is_bn = any("\u0980" <= c <= "\u09ff" for c in found_text)
+                                        speech_phrase = f"পঠিত লেখা: {found_text}" if is_bn else f"Text: {found_text}"
+                                        speak(speech_phrase, lang="bn" if is_bn else "en", async_mode=True)
+                                        last_spoken_ocr_text = found_text
+                                        last_speech_time = current_time
+                                        audio_status.success(f"🗣️ স্থির লেখা পড়ে শোনানো হচ্ছে: **{found_text}**")
+                                        time.sleep(2.0)
+                            last_ocr_time = time.time()
 
                     # If text was found, draw text notification banner on live frame
                     if latest_ocr_text:
