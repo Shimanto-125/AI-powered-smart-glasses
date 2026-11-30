@@ -84,14 +84,55 @@ BN_NAMES = {
     "toothbrush": "টুথব্রাশ",
 }
 
+# Real-world estimated average widths (meters) for all common COCO classes
+REAL_WIDTHS_M = {
+    # Persons & Transport
+    "person": 0.50, "bicycle": 0.60, "car": 1.80, "motorcycle": 0.80, "airplane": 15.0,
+    "bus": 2.50, "train": 3.00, "truck": 2.50, "boat": 2.20,
+    # Traffic & Outdoors
+    "traffic light": 0.35, "fire hydrant": 0.40, "stop sign": 0.60, "parking meter": 0.30, "bench": 1.40,
+    # Animals
+    "bird": 0.15, "cat": 0.25, "dog": 0.35, "horse": 1.80, "sheep": 0.60, "cow": 1.80,
+    "elephant": 3.00, "bear": 1.50, "zebra": 1.60, "giraffe": 2.00,
+    # Accessories & Personal items
+    "backpack": 0.35, "umbrella": 0.85, "handbag": 0.30, "tie": 0.10, "suitcase": 0.50,
+    # Sports
+    "frisbee": 0.25, "skis": 0.20, "snowboard": 0.30, "sports ball": 0.22, "kite": 0.60,
+    "baseball bat": 0.10, "baseball glove": 0.25, "skateboard": 0.20, "surfboard": 0.50, "tennis racket": 0.30,
+    # Kitchenware & Dining
+    "bottle": 0.08, "wine glass": 0.08, "cup": 0.09, "fork": 0.04, "knife": 0.04, "spoon": 0.04, "bowl": 0.16,
+    # Food
+    "banana": 0.15, "apple": 0.08, "sandwich": 0.12, "orange": 0.08, "broccoli": 0.15, "carrot": 0.04,
+    "hot dog": 0.15, "pizza": 0.30, "donut": 0.10, "cake": 0.25,
+    # Indoor & Furniture
+    "chair": 0.55, "couch": 1.80, "potted plant": 0.30, "bed": 1.50, "dining table": 1.20, "toilet": 0.50,
+    "tv": 0.90, "laptop": 0.35, "mouse": 0.08, "remote": 0.06, "keyboard": 0.45, "cell phone": 0.08,
+    "microwave": 0.50, "oven": 0.60, "toaster": 0.25, "sink": 0.50, "refrigerator": 0.75, "book": 0.20,
+    "clock": 0.25, "vase": 0.18, "scissors": 0.10, "teddy bear": 0.30, "hair drier": 0.20, "toothbrush": 0.03
+}
+
+def to_bn_number(num_float):
+    """Convert float to Bengali digit string, e.g. 1.2 -> '১.২'."""
+    bn_map = {'0': '০', '1': '১', '2': '২', '3': '৩', '4': '৪', '5': '৫', '6': '৬', '7': '৭', '8': '৮', '9': '৯', '.': '.'}
+    return "".join(bn_map.get(c, c) for c in f"{num_float:.1f}")
+
 def direction(x1, x2, width):
     c = (x1 + x2) / 2
     return "বাম পাশে" if c < width * 0.35 else ("ডান পাশে" if c > width * 0.65 else "সামনে")
 
-def distance_m(box_width_px, real_width_m, focal_px):
-    if box_width_px <= 0 or not focal_px:
+def distance_m(box_width_px, real_width_m, focal_px=None, frame_width=640):
+    """
+    Calculate approximate distance in meters using pinhole camera model.
+    If focal length is not calibrated or 0, uses realistic default ~ frame_width * 1.05.
+    """
+    if box_width_px <= 0:
         return None
-    return focal_px * real_width_m / box_width_px
+    focal = float(focal_px) if focal_px and float(focal_px) > 0 else (float(frame_width) * 1.05)
+    real_w = float(real_width_m) if real_width_m and float(real_width_m) > 0 else 0.35
+    dist = (focal * real_w) / float(box_width_px)
+    if 0.15 <= dist <= 25.0:
+        return round(dist, 1)
+    return None
 
 def light_color(crop):
     # Experimental HSV heuristic only; NOT reliable traffic-signal recognition.
@@ -122,12 +163,17 @@ def analyze(frame, model, conf=0.35, focal_px=None):
             name = model.names.get(cls, str(cls))
             bn_name = BN_NAMES.get(name.lower(), name)
             dir_str = direction(x1, x2, W)
-            msg = f"{bn_name} {dir_str}"
             
-            widths = {"person": 0.50, "car": 1.8, "bus": 2.5, "truck": 2.5, "bicycle": 0.6, "motorcycle": 0.8}
-            d = distance_m(x2 - x1, widths[name], focal_px) if name in widths and focal_px else None
-            if d:
-                msg += f", আনুমানিক {d:.1f} মিটার"
+            box_w = x2 - x1
+            real_w = REAL_WIDTHS_M.get(name.lower(), 0.35)
+            d = distance_m(box_w, real_w, focal_px, frame_width=W)
+            
+            msg = f"{bn_name} {dir_str}"
+            label_text = f"{name} {score:.2f}"
+            if d is not None:
+                msg += f", আনুমানিক {to_bn_number(d)} মিটার"
+                label_text += f" ({d:.1f}m)"
+                
             if name == "traffic light":
                 state = light_color(frame[max(0, y1):min(H, y2), max(0, x1):min(W, x2)])
                 msg += f", রং {state}"
@@ -135,14 +181,20 @@ def analyze(frame, model, conf=0.35, focal_px=None):
             cv2.rectangle(out, (x1, y1), (x2, y2), (0, 220, 0), 2)
             cv2.putText(
                 out,
-                f"{name} {score:.2f}",
+                label_text,
                 (x1, max(20, y1 - 6)),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.5,
                 (0, 220, 0),
                 2,
             )
-            found.append({"object": name, "bangla": bn_name, "confidence": round(score, 3), "message": msg})
+            found.append({
+                "object": name,
+                "bangla": bn_name,
+                "confidence": round(score, 3),
+                "distance_m": d,
+                "message": msg
+            })
             msgs.append(msg)
             
     return out, found, list(dict.fromkeys(msgs))

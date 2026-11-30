@@ -58,6 +58,23 @@ global_conf = st.sidebar.slider(
     help="কম্পিউটার ভিশন ডিটেকশনের থ্রেশহোল্ড। মডেল কম ডিটেক্ট করলে এটি ০.১০ বা ০.১৫-এ নামিয়ে দিন।",
 )
 
+# AI & Cloud OCR Options in Sidebar
+st.sidebar.divider()
+st.sidebar.header("📖 AI Smart Reader (OCR)")
+gemini_api_key = st.sidebar.text_input(
+    "🔑 Free Gemini API Key (১০০% নির্ভুল লেখার জন্য):",
+    type="password",
+    value=os.getenv("GEMINI_API_KEY", ""),
+    help="Google AI Studio (aistudio.google.com) থেকে ফ্রি API Key নিয়ে এখানে দিন। এটি বাংলা ও ইংরেজি লেখা হুবহু নির্ভুলভাবে পড়বে।",
+    key="sidebar_gemini_key",
+)
+use_cloud_ocr = st.sidebar.checkbox(
+    "🌐 Free Cloud OCR (অনলাইন ফ্রি ব্যাকআপ)",
+    value=True,
+    help="কোনো এপিআই কি ছাড়াও অনলাইন ক্লাউড ব্যাকআপ ব্যবহার করে স্পষ্ট লেখা উদ্ধার করতে সাহায্য করে।",
+    key="sidebar_cloud_ocr_toggle",
+)
+
 if st.sidebar.button("🔄 Clear Cache & Reload Model", key="sidebar_clear_cache_btn"):
     st.cache_resource.clear()
     st.sidebar.success("ক্যাশ ক্লিয়ার হয়েছে এবং মডেল রিলোড হয়েছে!")
@@ -101,9 +118,11 @@ if HAS_WEBRTC:
     class WebRTCVideoProcessor(VideoProcessorBase):
         def __init__(self):
             self.conf = 0.25
-            self.focal = 0.0
+            self.focal = 650.0
             self.enable_ocr = True
             self.ocr_lang = "eng"
+            self.gemini_key = ""
+            self.use_cloud = True
             self.last_ocr_time = 0.0
             self.latest_ocr_text = ""
             self.latest_msgs = []
@@ -113,15 +132,20 @@ if HAS_WEBRTC:
             img = frame.to_ndarray(format="bgr24")
 
             # Run YOLO detection & distance estimation
-            out, dets, msgs = analyze(img, model, conf=self.conf, focal_px=self.focal or None)
+            out, dets, msgs = analyze(img, model, conf=self.conf, focal_px=self.focal or 650.0)
             self.latest_msgs = msgs
             self.latest_count = len(dets)
 
             # Periodic OCR
             now = time.time()
-            if self.enable_ocr and (now - self.last_ocr_time >= 2.0):
+            if self.enable_ocr and (now - self.last_ocr_time >= 2.5):
                 try:
-                    _, _, found_text = detect_and_draw_text(img, lang=self.ocr_lang)
+                    _, _, found_text = detect_and_draw_text(
+                        img,
+                        lang=self.ocr_lang,
+                        gemini_api_key=self.gemini_key,
+                        use_cloud_ocr=self.use_cloud,
+                    )
                     if found_text:
                         self.latest_ocr_text = found_text
                 except Exception:
@@ -217,7 +241,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
 
         c_conf1, c_conf2, c_conf3, c_conf4, c_conf5 = st.columns([1, 1, 1, 1, 1])
         with c_conf1:
-            focal_inst = st.number_input("Calibrated focal length (0 to disable distance)", min_value=0.0, value=0.0, step=50.0, key="inst_focal")
+            focal_inst = st.number_input("Calibrated focal length (0 for auto)", min_value=0.0, value=650.0, step=50.0, key="inst_focal")
         with c_conf2:
             conf_inst = st.slider("Live Confidence", min_value=0.05, max_value=0.90, value=global_conf, step=0.05, key="inst_conf_slider")
         with c_conf3:
@@ -234,12 +258,17 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                 pil_img = Image.open(live_image).convert("RGB")
                 frame = cv2.cvtColor(np.array(pil_img), cv2.COLOR_RGB2BGR)
 
-                out, dets, msgs = analyze(frame, model, conf=conf_inst, focal_px=focal_inst or None)
+                out, dets, msgs = analyze(frame, model, conf=conf_inst, focal_px=focal_inst or 650.0)
 
                 latest_text = ""
                 if enable_inst_ocr:
                     try:
-                        _, _, found_text = detect_and_draw_text(frame, lang=inst_ocr_lang)
+                        _, _, found_text = detect_and_draw_text(
+                            frame,
+                            lang=inst_ocr_lang,
+                            gemini_api_key=gemini_api_key,
+                            use_cloud_ocr=use_cloud_ocr,
+                        )
                         if found_text:
                             latest_text = found_text
                     except Exception:
@@ -308,7 +337,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
 
         c_conf1, c_conf2, c_conf3, c_conf4 = st.columns([1, 1, 1, 1])
         with c_conf1:
-            focal_w = st.number_input("Calibrated focal length (0 to disable distance)", min_value=0.0, value=0.0, step=50.0, key="webrtc_focal")
+            focal_w = st.number_input("Calibrated focal length (0 for auto)", min_value=0.0, value=650.0, step=50.0, key="webrtc_focal")
         with c_conf2:
             conf_w = st.slider("Live Confidence", min_value=0.05, max_value=0.90, value=global_conf, step=0.05, key="webrtc_conf_slider")
         with c_conf3:
@@ -330,6 +359,8 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                 webrtc_ctx.video_processor.focal = focal_w
                 webrtc_ctx.video_processor.enable_ocr = enable_live_ocr_w
                 webrtc_ctx.video_processor.ocr_lang = live_ocr_lang_w
+                webrtc_ctx.video_processor.gemini_key = gemini_api_key
+                webrtc_ctx.video_processor.use_cloud = use_cloud_ocr
 
             if webrtc_ctx.state.playing and webrtc_ctx.video_processor:
                 latest_msgs = webrtc_ctx.video_processor.latest_msgs
@@ -405,7 +436,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
 
         c_conf1, c_conf2, c_conf3, c_conf4 = st.columns([1, 1, 1, 1])
         with c_conf1:
-            focal = st.number_input("Calibrated focal length (0 to disable distance)", min_value=0.0, value=0.0, step=50.0, key="live_focal")
+            focal = st.number_input("Calibrated focal length (0 for auto)", min_value=0.0, value=650.0, step=50.0, key="live_focal")
         with c_conf2:
             conf_live = st.slider("Live Confidence", min_value=0.05, max_value=0.90, value=global_conf, step=0.05, key="live_conf_slider")
         with c_conf3:
@@ -457,11 +488,16 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                     current_time = time.time()
 
                     # Run YOLO Object Detection on raw frame
-                    out, dets, msgs = analyze(frame, model, conf_live, focal or None)
+                    out, dets, msgs = analyze(frame, model, conf=conf_live, focal_px=focal or 650.0)
 
                     # Run Live OCR periodically if enabled (runs on clean frame every 2.0s)
                     if enable_live_ocr and (current_time - last_ocr_time >= 2.0):
-                        _, ocr_words, found_text = detect_and_draw_text(frame, lang=live_ocr_lang)
+                        _, ocr_words, found_text = detect_and_draw_text(
+                            frame,
+                            lang=live_ocr_lang,
+                            gemini_api_key=gemini_api_key,
+                            use_cloud_ocr=use_cloud_ocr,
+                        )
                         if found_text:
                             latest_ocr_text = found_text
                             # If Read Text Aloud is enabled and this text is newly detected or interval passed
@@ -524,7 +560,7 @@ else:
     
     col_upload_opts1, col_upload_opts2 = st.columns([1, 1])
     with col_upload_opts1:
-        focal_snap = st.number_input("Calibrated focal length in pixels (0 disables distance)", min_value=0.0, value=0.0, key="focal_snap")
+        focal_snap = st.number_input("Calibrated focal length in pixels (0 for auto)", min_value=0.0, value=650.0, step=50.0, key="focal_snap")
         conf_snap = st.slider("Detection Confidence / কনফিডেন্স", min_value=0.05, max_value=0.90, value=global_conf, step=0.05, key="conf_snap")
     with col_upload_opts2:
         lang = st.selectbox("OCR Language / লেখার ভাষা", ["eng", "ben", "ben+eng"], index=0, key="ocr_lang_select")
@@ -537,7 +573,7 @@ else:
         rgb = np.array(Image.open(f).convert("RGB"))
         bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
         
-        out, dets, msgs = analyze(bgr, model, conf_snap, focal_snap or None)
+        out, dets, msgs = analyze(bgr, model, conf=conf_snap, focal_px=focal_snap or 650.0)
 
         c1, c2 = st.columns(2)
         c1.image(rgb, caption="Input", use_container_width=True)
@@ -568,7 +604,7 @@ else:
         st.subheader("OCR — Read environmental text")
         if st.button("Read text from image", key="btn_read_ocr"):
             try:
-                txt = read_text(bgr, lang)
+                txt = read_text(bgr, lang=lang, gemini_api_key=gemini_api_key, use_cloud_ocr=use_cloud_ocr)
                 if txt:
                     st.success(f"**শনাক্তকৃত লেখা:** {txt}")
                     a = make_audio(txt, "bn" if "ben" in lang else "en")
