@@ -34,9 +34,9 @@ st.warning("Prototype only. Never rely on these predictions for crossing roads o
 st.sidebar.header("⚙️ Model & Detection Settings")
 
 available_models = {}
+available_models["⚡ Official Pretrained YOLO11 (yolo11n.pt) [প্রস্তাবিত ও নির্ভুল]"] = BASE_MODEL
 if BEST_WEIGHTS.exists():
     available_models["🎯 Custom Trained Model (models/best.pt)"] = str(BEST_WEIGHTS)
-available_models["⚡ Official Pretrained YOLO11 (yolo11n.pt)"] = BASE_MODEL
 
 selected_model_label = st.sidebar.selectbox(
     "Choose Active Model / সক্রিয় মডেল:",
@@ -45,6 +45,7 @@ selected_model_label = st.sidebar.selectbox(
     key="sidebar_model_select",
 )
 selected_model_path = available_models[selected_model_label]
+st.sidebar.caption("💡 চারপাশের সাধারণ বস্তু (মানুষ, ফোন, ল্যাপটপ, বোতল ইত্যাদি) নির্ভুলভাবে ডিটেক্ট করতে Official Pretrained YOLO11 ব্যবহার করুন।")
 
 # Global Confidence Slider (applies to both Live and Upload modes)
 global_conf = st.sidebar.slider(
@@ -214,7 +215,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
     if stream_method.startswith("⚡ Instant Live Camera"):
         st.info("💡 **ইনস্ট্যান্ট লাইভ ক্যামেরা:** এটি সরাসরি ব্রাউজারের মাধ্যমে কন্টিনিউয়াস ফ্রেম লাইভ প্রসেস করে। কোনো STUN/TURN বা ফায়ারওয়াল ব্লকিং সমস্যা নেই। ব্রাউজার ক্যামেরা অন করতে নিচে ক্যামেরার পারমিশন দিন।")
 
-        c_conf1, c_conf2, c_conf3, c_conf4 = st.columns([1, 1, 1, 1])
+        c_conf1, c_conf2, c_conf3, c_conf4, c_conf5 = st.columns([1, 1, 1, 1, 1])
         with c_conf1:
             focal_inst = st.number_input("Calibrated focal length (0 to disable distance)", min_value=0.0, value=0.0, step=50.0, key="inst_focal")
         with c_conf2:
@@ -223,6 +224,8 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
             inst_ocr_lang = st.selectbox("OCR Language / লেখার ভাষা", ["eng", "ben", "ben+eng"], index=0, key="inst_ocr_lang_select")
         with c_conf4:
             enable_inst_ocr = st.checkbox("📖 Live Text OCR", value=True, key="inst_enable_ocr")
+        with c_conf5:
+            auto_voice_inst = st.checkbox("🔊 Auto Voice (স্বয়ংক্রিয় ভয়েস)", value=True, key="inst_auto_voice")
 
         if HAS_LIVE_CAM:
             live_image = camera_input_live(debounce=600, key="instant_live_camera_widget")
@@ -261,7 +264,7 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                     if msgs:
                         st.success(f"🔍 **শনাক্ত বস্তু:** {' | '.join(msgs)}")
                     else:
-                        st.caption("কোনো পরিচিত বস্তু সামনে নেই।")
+                        st.caption("কোনো পরিচিত বস্তু সামনে নেই। (কনফিডেন্স কমিয়ে দেখতে পারেন)")
                 with c_stat2:
                     if latest_text:
                         st.info(f"📖 **পঠিত লেখা:** `{latest_text}`")
@@ -274,12 +277,29 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                 if latest_text:
                     spoken += f". লেখা দেখা যাচ্ছে: {latest_text}"
 
+                # Automatic Browser Voice Output without needing to press buttons
+                now = time.time()
+                last_time = st.session_state.get("last_inst_speech_time", 0.0)
+                last_phrase = st.session_state.get("last_inst_speech_phrase", "")
+
+                is_new_content = (spoken != last_phrase and bool(spoken))
+                interval_passed = (now - last_time >= 4.0)
+
+                if auto_voice_inst and spoken and (is_new_content or interval_passed):
+                    st.session_state["last_inst_speech_time"] = now
+                    st.session_state["last_inst_speech_phrase"] = spoken
+                    aud = make_audio(spoken, lang="bn")
+                    if aud:
+                        st.audio(aud, format="audio/mp3", autoplay=True)
+                    st.toast(f"🔊 {spoken}", icon="🗣️")
+
                 if spoken:
-                    if st.button("🔊 Voice Announcement / পড়ে শোনান", key="btn_inst_voice"):
-                        speak(spoken, lang="bn", async_mode=True)
-                        aud = make_audio(spoken, lang="bn")
-                        if aud:
-                            st.audio(aud, format="audio/mp3", autoplay=True)
+                    c_btn1, c_btn2 = st.columns([1, 2])
+                    with c_btn1:
+                        if st.button("🔊 Replay Voice / পুনরায় শুনুন", key="btn_inst_voice"):
+                            aud = make_audio(spoken, lang="bn")
+                            if aud:
+                                st.audio(aud, format="audio/mp3", autoplay=True)
         else:
             st.error("streamlit-camera-input-live প্যাকেজটি পাওয়া যায়নি।")
 
@@ -327,14 +347,25 @@ if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক�
                     else:
                         st.caption("কোনো লেখা শনাক্ত হয়নি।")
 
-                if st.button("🔊 Voice Announcement / পড়ে শোনান", key="btn_webrtc_voice"):
-                    phrase = ""
-                    if latest_msgs:
-                        phrase += ". ".join(latest_msgs[:3])
-                    if latest_ocr:
-                        phrase += f". লেখা দেখা যাচ্ছে: {latest_ocr}"
-                    if phrase:
-                        speak(phrase, lang="bn", async_mode=True)
+                phrase = ""
+                if latest_msgs:
+                    phrase += ". ".join(latest_msgs[:3])
+                if latest_ocr:
+                    phrase += f". লেখা দেখা যাচ্ছে: {latest_ocr}"
+
+                now = time.time()
+                last_w_time = st.session_state.get("last_webrtc_speech_time", 0.0)
+                last_w_phrase = st.session_state.get("last_webrtc_speech_phrase", "")
+                is_new_w = (phrase != last_w_phrase and bool(phrase))
+                if phrase and (is_new_w or (now - last_w_time >= 5.0)):
+                    st.session_state["last_webrtc_speech_time"] = now
+                    st.session_state["last_webrtc_speech_phrase"] = phrase
+                    aud = make_audio(phrase, lang="bn")
+                    if aud:
+                        st.audio(aud, format="audio/mp3", autoplay=True)
+
+                if phrase:
+                    if st.button("🔊 Replay Voice / পুনরায় শুনুন", key="btn_webrtc_voice"):
                         aud = make_audio(phrase, lang="bn")
                         if aud:
                             st.audio(aud, format="audio/mp3", autoplay=True)
@@ -521,11 +552,16 @@ else:
         spoken = ". ".join(msgs) if msgs else "কোনো পরিচিত object শনাক্ত হয়নি।"
         st.write("Audio:", spoken)
 
-        if st.button("Generate voice feedback", key="btn_generate_voice"):
+        if dets:
+            a = make_audio(spoken, "bn")
+            if a:
+                st.audio(a, format="audio/mp3", autoplay=True)
+
+        if st.button("🔊 Replay Voice / পুনরায় শুনুন", key="btn_generate_voice"):
             try:
-                speak(spoken, lang="bn", async_mode=True)
                 a = make_audio(spoken, "bn")
-                st.audio(a, format="audio/mp3") if a else None
+                if a:
+                    st.audio(a, format="audio/mp3", autoplay=True)
             except Exception as e:
                 st.error(f"Speech error: {e}")
 
@@ -535,9 +571,9 @@ else:
                 txt = read_text(bgr, lang)
                 if txt:
                     st.success(f"**শনাক্তকৃত লেখা:** {txt}")
-                    speak(txt, lang="bn" if "ben" in lang else "en", async_mode=True)
                     a = make_audio(txt, "bn" if "ben" in lang else "en")
-                    st.audio(a, format="audio/mp3")
+                    if a:
+                        st.audio(a, format="audio/mp3", autoplay=True)
                 else:
                     st.warning("স্পষ্ট কোনো লেখা পাওয়া যায়নি। ছবিটি আরও স্পষ্ট বা আলোতে তুলে চেষ্টা করুন।")
             except Exception as e:
