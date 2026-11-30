@@ -124,15 +124,18 @@ def distance_m(box_width_px, real_width_m, focal_px=None, frame_width=640):
     """
     Calculate approximate distance in meters using pinhole camera model.
     If focal length is not calibrated or 0, uses realistic default ~ frame_width * 1.05.
+    Always returns a clean, bounded distance estimate in meters.
     """
     if box_width_px <= 0:
         return None
     focal = float(focal_px) if focal_px and float(focal_px) > 0 else (float(frame_width) * 1.05)
     real_w = float(real_width_m) if real_width_m and float(real_width_m) > 0 else 0.35
     dist = (focal * real_w) / float(box_width_px)
-    if 0.15 <= dist <= 25.0:
-        return round(dist, 1)
-    return None
+    if dist < 0.2:
+        return 0.2
+    if dist > 35.0:
+        return 35.0
+    return round(dist, 1)
 
 def light_color(crop):
     # Experimental HSV heuristic only; NOT reliable traffic-signal recognition.
@@ -164,7 +167,7 @@ def analyze(frame, model, conf=0.35, focal_px=None):
             bn_name = BN_NAMES.get(name.lower(), name)
             dir_str = direction(x1, x2, W)
             
-            box_w = x2 - x1
+            box_w = max(1, x2 - x1)
             real_w = REAL_WIDTHS_M.get(name.lower(), 0.35)
             d = distance_m(box_w, real_w, focal_px, frame_width=W)
             

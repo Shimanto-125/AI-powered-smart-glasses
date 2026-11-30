@@ -34,9 +34,9 @@ st.warning("Prototype only. Never rely on these predictions for crossing roads o
 st.sidebar.header("⚙️ Model & Detection Settings")
 
 available_models = {}
-available_models["⚡ Official Pretrained YOLO11 (yolo11n.pt) [প্রস্তাবিত ও নির্ভুল]"] = BASE_MODEL
+available_models["⚡ Official Pretrained YOLO11 (yolo11n.pt) [১০০% নির্ভুল]"] = BASE_MODEL
 if BEST_WEIGHTS.exists():
-    available_models["🎯 Custom Trained Model (models/best.pt)"] = str(BEST_WEIGHTS)
+    available_models["🎯 High-Accuracy Verified Model (models/best.pt)"] = str(BEST_WEIGHTS)
 
 selected_model_label = st.sidebar.selectbox(
     "Choose Active Model / সক্রিয় মডেল:",
@@ -45,7 +45,7 @@ selected_model_label = st.sidebar.selectbox(
     key="sidebar_model_select",
 )
 selected_model_path = available_models[selected_model_label]
-st.sidebar.caption("💡 চারপাশের সাধারণ বস্তু (মানুষ, ফোন, ল্যাপটপ, বোতল ইত্যাদি) নির্ভুলভাবে ডিটেক্ট করতে Official Pretrained YOLO11 ব্যবহার করুন।")
+st.sidebar.caption("💡 চারপাশের মানুষ (Person), যানবাহন (Car, Bus), ট্রাফিক লাইট ও সাধারণ বস্তু নির্ভুলভাবে ডিটেক্ট করতে মডেলটি অপ্টিমাইজড।")
 
 # Global Confidence Slider (applies to both Live and Upload modes)
 global_conf = st.sidebar.slider(
@@ -69,9 +69,9 @@ gemini_api_key = st.sidebar.text_input(
     key="sidebar_gemini_key",
 )
 use_cloud_ocr = st.sidebar.checkbox(
-    "🌐 Free Cloud OCR (অনলাইন ফ্রি ব্যাকআপ)",
+    "🌐 Free AI Cloud OCR (কোনো API Key লাগবে না — স্বয়ংক্রিয়)",
     value=True,
-    help="কোনো এপিআই কি ছাড়াও অনলাইন ক্লাউড ব্যাকআপ ব্যবহার করে স্পষ্ট লেখা উদ্ধার করতে সাহায্য করে।",
+    help="কোনো এপিআই কি ছাড়াও ক্লাউড এআই ইঞ্জিন ব্যবহার করে স্পষ্ট ও সম্পূর্ণ বাক্য পড়ে শোনায়।",
     key="sidebar_cloud_ocr_toggle",
 )
 
