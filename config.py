@@ -1,8 +1,9 @@
 from pathlib import Path
 import os
-from ultralytics import settings
 
 ROOT=Path(__file__).resolve().parent
+os.environ.setdefault("YOLO_CONFIG_DIR", str(ROOT / "Ultralytics"))
+from ultralytics import settings
 MODEL_DIR=ROOT/"models"; RUNS_DIR=ROOT/"runs"; DATASETS_DIR=ROOT/"datasets"
 MODEL_DIR.mkdir(exist_ok=True); RUNS_DIR.mkdir(exist_ok=True); DATASETS_DIR.mkdir(exist_ok=True)
 try:

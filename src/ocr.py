@@ -4,6 +4,7 @@ import base64
 import requests
 from pathlib import Path
 import cv2
+import numpy as np
 import pytesseract
 from pytesseract import Output
 
@@ -13,6 +14,12 @@ TESSDATA_DIR = ROOT / "models" / "tessdata"
 if TESSDATA_DIR.exists():
     tess_prefix = str(TESSDATA_DIR.resolve()).replace("\\", "/") + "/"
     os.environ["TESSDATA_PREFIX"] = tess_prefix
+
+VALID_2LETTER_EN = {
+    "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "if",
+    "in", "is", "it", "me", "my", "no", "of", "ok", "on", "or", "ox",
+    "so", "to", "up", "us", "we"
+}
 
 def clean_ocr_text(raw_text):
     """
@@ -34,13 +41,17 @@ def clean_ocr_text(raw_text):
             ct = re.sub(r"^[^\w\u0980-\u09FF]+|[^\w\u0980-\u09FF\.,\?!।:;]+$", "", t)
             # Must contain at least one English letter, digit, or Bengali character
             if re.search(r"[a-zA-Z0-9\u0980-\u09FF]", ct):
-                # Discard random single characters unless it's a digit or 'a'/'I' or Bengali vowels/consonants
                 pure_alpha = re.sub(r"[^\w\u0980-\u09FF]", "", ct)
+                # Single letter: must be 'a', 'I', digit, or Bengali character
                 if len(pure_alpha) == 1 and pure_alpha not in "aAI0123456789ওএইএঐওঔকখগঘঙচছজঝঞটঠডঢণতথদধনপফবভমযরলশষসহড়ঢ়য়":
                     continue
+                # 2-letter English word: must be in dictionary (filters out OCR noise like 'ee', 'oo', 'oe')
+                if len(pure_alpha) == 2 and pure_alpha.isalpha() and pure_alpha.isascii():
+                    if pure_alpha.lower() not in VALID_2LETTER_EN:
+                        continue
                 # Discard tokens that are mostly symbols (e.g. '|a|')
                 letters_count = len(re.findall(r"[a-zA-Z0-9\u0980-\u09FF]", ct))
-                if letters_count / max(1, len(ct)) >= 0.4:
+                if letters_count / max(1, len(ct)) >= 0.5:
                     clean_tokens.append(ct)
         if clean_tokens:
             cleaned_lines.append(" ".join(clean_tokens))
@@ -136,29 +147,43 @@ def get_available_languages():
         return ["eng"]
 
 def preprocess_for_ocr(bgr):
-    """Enhance contrast, sharpness and reduce camera noise."""
-    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-    enhanced = clahe.apply(gray)
-    return enhanced
+    """
+    Remove camera noise using bilateral filter and apply Otsu binarization
+    with polarity correction (black text on pure white background)
+    so Tesseract recognizes text crisply without false positives.
+    """
+    if bgr is None or bgr.size == 0:
+        return None
+    if len(bgr.shape) == 3:
+        gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    else:
+        gray = bgr.copy()
+        
+    # Bilateral filter removes sensor noise while preserving sharp font edges
+    denoised = cv2.bilateralFilter(gray, 9, 75, 75)
+    
+    # Otsu automatic thresholding
+    _, thresh = cv2.threshold(denoised, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    
+    # Tesseract operates best with black text on white background
+    if np.mean(thresh) < 127:
+        thresh = cv2.bitwise_not(thresh)
+        
+    return thresh
 
 def detect_text_presence(bgr, lang="eng", min_words=1):
     """
-    Fast check to determine if a live frame contains readable text.
+    Fast and robust check to determine if a live frame contains readable text.
     Returns (has_text: bool, sample_text: str).
     """
     if bgr is None or bgr.size == 0:
         return False, ""
     try:
-        h, w = bgr.shape[:2]
-        if w > 480:
-            scale = 480.0 / w
-            small = cv2.resize(bgr, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
-        else:
-            small = bgr
+        proc = preprocess_for_ocr(bgr)
+        if proc is None:
+            return False, ""
             
-        proc = preprocess_for_ocr(small)
-        data = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 3')
+        data = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 6')
         found = []
         for i in range(len(data.get("text", []))):
             w_str = str(data["text"][i]).strip()
@@ -167,22 +192,22 @@ def detect_text_presence(bgr, lang="eng", min_words=1):
                 conf = int(data["conf"][i])
             except (ValueError, TypeError):
                 conf = -1
-            if conf >= 35 and clean_w and len(clean_w) >= 2:
+            if conf >= 30 and clean_w and len(clean_w) >= 2:
                 found.append(clean_w)
                 if len(found) >= min_words:
                     return True, " ".join(found)
                     
-        # Quick fallback check with PSM 11
+        # Fallback check with PSM 3
         if not found:
-            data11 = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 11')
-            for i in range(len(data11.get("text", []))):
-                w_str = str(data11["text"][i]).strip()
+            data3 = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 3')
+            for i in range(len(data3.get("text", []))):
+                w_str = str(data3["text"][i]).strip()
                 clean_w = clean_ocr_text(w_str)
                 try:
-                    conf = int(data11["conf"][i])
+                    conf = int(data3["conf"][i])
                 except (ValueError, TypeError):
                     conf = -1
-                if conf >= 45 and clean_w and len(clean_w) >= 2:
+                if conf >= 30 and clean_w and len(clean_w) >= 2:
                     found.append(clean_w)
                     if len(found) >= min_words:
                         return True, " ".join(found)
@@ -196,7 +221,7 @@ def read_text(bgr, lang="eng", gemini_api_key=None, use_cloud_ocr=False):
     Extract readable text with multi-tier intelligence in proper reading order:
     1. Gemini Vision AI (if API key provided - 100% exact human-level reading)
     2. Cloud OCR (if enabled)
-    3. Optimized Local Tesseract with proper sentence flow (PSM 3 -> 6 -> 4 -> 11)
+    3. Optimized Local Tesseract with Otsu binarization and sentence flow (PSM 6 -> 3 -> 11)
     """
     if gemini_api_key:
         ai_result = read_text_gemini(bgr, gemini_api_key)
@@ -210,27 +235,25 @@ def read_text(bgr, lang="eng", gemini_api_key=None, use_cloud_ocr=False):
 
     try:
         proc = preprocess_for_ocr(bgr)
-        # 1. PSM 3: Automatic page segmentation (standard book/document/sentence reading order)
-        raw = pytesseract.image_to_string(proc, lang=lang, config=r'--psm 3').strip()
+        if proc is None:
+            return ""
+            
+        # 1. PSM 6: Single uniform block of text (most common for signs, cards, book sentences)
+        raw = pytesseract.image_to_string(proc, lang=lang, config=r'--psm 6').strip()
         cleaned = clean_ocr_text(raw)
         
-        # 2. PSM 6: Single uniform block of text
+        # 2. PSM 3: Automatic page segmentation (for multi-paragraph documents)
         if not cleaned:
-            raw = pytesseract.image_to_string(proc, lang=lang, config=r'--psm 6').strip()
-            cleaned = clean_ocr_text(raw)
-            
-        # 3. PSM 4: Single column of text of variable sizes
-        if not cleaned:
-            raw = pytesseract.image_to_string(proc, lang=lang, config=r'--psm 4').strip()
+            raw = pytesseract.image_to_string(proc, lang=lang, config=r'--psm 3').strip()
             cleaned = clean_ocr_text(raw)
 
-        # 4. Fallback to PSM 11 for scattered text signs
+        # 3. Fallback to PSM 11 for scattered signs
         if not cleaned:
             raw = pytesseract.image_to_string(proc, lang=lang, config=r'--psm 11').strip()
             cleaned = clean_ocr_text(raw)
             
         if not cleaned and "ben" in lang:
-            raw = pytesseract.image_to_string(proc, lang="eng", config=r'--psm 3').strip()
+            raw = pytesseract.image_to_string(proc, lang="eng", config=r'--psm 6').strip()
             cleaned = clean_ocr_text(raw)
             
         return cleaned
@@ -248,11 +271,16 @@ def detect_and_draw_text(bgr, lang="eng", min_conf=35, gemini_api_key=None, use_
     
     try:
         proc = preprocess_for_ocr(bgr)
-        # Try PSM 3 for natural reading order
-        data = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 3')
+        # Try PSM 6 first for natural reading order
+        data = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 6')
         n_boxes = len(data.get("text", []))
         
-        # If no boxes detected, fallback to PSM 11
+        # If no boxes detected, fallback to PSM 3
+        if n_boxes == 0 or not any(str(t).strip() for t in data.get("text", [])):
+            data = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 3')
+            n_boxes = len(data.get("text", []))
+
+        # If still no boxes detected, fallback to PSM 11
         if n_boxes == 0 or not any(str(t).strip() for t in data.get("text", [])):
             data = pytesseract.image_to_data(proc, lang=lang, output_type=Output.DICT, config=r'--psm 11')
             n_boxes = len(data.get("text", []))

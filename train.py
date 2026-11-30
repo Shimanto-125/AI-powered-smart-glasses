@@ -1,7 +1,8 @@
-import argparse
+import os
 from pathlib import Path
-from ultralytics import YOLO
 from config import *
+import argparse
+from ultralytics import YOLO
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Train YOLO Model for AI Smart Glasses")
