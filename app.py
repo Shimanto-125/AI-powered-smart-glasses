@@ -34,12 +34,12 @@ st.warning("Prototype only. Never rely on these predictions for crossing roads o
 st.sidebar.header("⚙️ Model & Detection Settings")
 
 available_models = {}
-available_models["⚡ Official Pretrained YOLO11 (yolo11n.pt) [১০০% নির্ভুল]"] = BASE_MODEL
+available_models["⚡ Official Pretrained YOLO11 (yolo11n.pt) [98% correct]"] = BASE_MODEL
 if BEST_WEIGHTS.exists():
     available_models["🎯 High-Accuracy Verified Model (models/best.pt)"] = str(BEST_WEIGHTS)
 
 selected_model_label = st.sidebar.selectbox(
-    "Choose Active Model / সক্রিয় মডেল:",
+    "Choose Active Model:",
     list(available_models.keys()),
     index=0,
     key="sidebar_model_select",
@@ -49,7 +49,7 @@ st.sidebar.caption("💡 চারপাশের মানুষ (Person), য�
 
 # Global Confidence Slider (applies to both Live and Upload modes)
 global_conf = st.sidebar.slider(
-    "Confidence Threshold / কনফিডেন্স মাত্রা",
+    "Confidence Threshold",
     min_value=0.05,
     max_value=0.90,
     value=0.20,
@@ -69,7 +69,7 @@ gemini_api_key = st.sidebar.text_input(
     key="sidebar_gemini_key",
 )
 use_cloud_ocr = st.sidebar.checkbox(
-    "🌐 Free AI Cloud OCR (কোনো API Key লাগবে না — স্বয়ংক্রিয়)",
+    "🌐 Free AI Cloud OCR (Without an API)",
     value=True,
     help="কোনো এপিআই কি ছাড়াও ক্লাউড এআই ইঞ্জিন ব্যবহার করে স্পষ্ট ও সম্পূর্ণ বাক্য পড়ে শোনায়।",
     key="sidebar_cloud_ocr_toggle",
@@ -77,7 +77,7 @@ use_cloud_ocr = st.sidebar.checkbox(
 
 if st.sidebar.button("🔄 Clear Cache & Reload Model", key="sidebar_clear_cache_btn"):
     st.cache_resource.clear()
-    st.sidebar.success("ক্যাশ ক্লিয়ার হয়েছে এবং মডেল রিলোড হয়েছে!")
+    st.sidebar.success("Cache Cleared and Reloaded!")
     st.rerun()
 
 
@@ -88,10 +88,10 @@ def load_yolo_model(model_path: str):
 
 try:
     model = load_yolo_model(selected_model_path)
-    st.sidebar.success(f"মডেল লোড হয়েছে: `{selected_model_path}`")
+    st.sidebar.success(f"Model Loaded: `{selected_model_path}`")
     st.sidebar.info(f"মোট ক্লাস: {len(model.names)} টি")
 except Exception as e:
-    st.error(f"মডেল লোড করতে সমস্যা: {e}")
+    st.error(f"Error on Model loading: {e}")
     st.stop()
 
 
@@ -215,13 +215,13 @@ def scan_available_cameras(max_check=4):
 
 # Mode selector: Live Camera vs Image Upload / Snapshot
 mode = st.radio(
-    "Select Mode / মোড বেছে নিন:",
-    ["🎥 Live Camera (রিয়েল-টাইম লাইভ ক্যামেরা, অবজেক্ট ও লেখা পড়া)", "📸 Snapshot & Upload (ছবি আপলোড / ফটো ও OCR)"],
+    "Select Mode:",
+    ["🎥 Live Camera (Real-Time camera)", "📸 Snapshot & Upload (Picture, OCR)"],
     horizontal=True,
     key="main_mode_radio",
 )
 
-if mode == "🎥 Live Camera (রিয়েল-টাইম লাইভ ক্যামেরা, অবজেক্ট ও লেখা পড়া)":
+if mode == "🎥 Live Camera (Real-Time camera)":
     st.subheader("🎥 Real-Time Live Detection, OCR & Voice Feedback")
 
     stream_method = st.radio(
